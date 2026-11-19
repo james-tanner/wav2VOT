@@ -72,10 +72,10 @@ def extract_stops(tgpath, labels, tiername, output_dir, lmin, lmax, rmin, rmax, 
         resample_wav(stop_output_path, sample_rate)
 
         obs_dict = {
-            "filename" : obs_name,
+            "obs" : obs_name,
             "stop_label" : interval.mark,
-            "stop_start" : lwindow,
-            "stop_end" : lwindow + stop_dur,
+            "start" : lwindow,
+            "end" : lwindow + stop_dur,
             "left_window" : lwindow,
             "right_window" : rwindow,
             "window_start" : slice_start,
@@ -148,7 +148,7 @@ if __name__ == "__main__":
     window_df_path = args.output_dir.joinpath("window_data").with_suffix(".csv")
     window_df.to_csv(str(window_df_path), index = False, header = True)
 
-    data_df = window_df[['filename', 'stop_start', 'stop_end']]
+    data_df = window_df[['obs', 'start', 'end']]
     data_df_path = args.output_dir.joinpath("data").with_suffix(".csv")
     data_df.to_csv(str(data_df_path), index = False, header = True)
 
