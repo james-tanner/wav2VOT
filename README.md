@@ -126,10 +126,11 @@ stopID,stopFile,stopStart,stopEnd,closure_start,lenition
 ```
 
 Once processed, the data can be used to finetune a new _wav2VOT_ model using `scripts/vot_train.py`. This script takes the following command-line arguments:
-- path to the data to be predicted (`/path/to/output`)
+- path to the training data: the processed data directory (`/path/to/output`, which uses its `data.csv`) or a CSV within it
 - path to write model checkpoints (`/path/to/checkpoints`)
+- `__eval_csv`: path to a CSV to use as the evaluation set (default = `None`). If provided, the training data is used as-is as the training set; otherwise it is split into `train.csv` and `eval.csv` (written to the data directory). Both CSVs need a `wavs/` folder alongside them, and must not share any tokens.
 - `__base_model`: path to a pretrained _wav2VOT_ model checkpoint (default = `None`. If not provided, a _wav2VOT_ model with random weights will be initialised). Provide path to a pretrained model if you wish to _finetune_ it to your data.
-- `__test_size`: amount of data to be used as test set (as a fraction, default = `0.2`)
+- `__test_size`: amount of data to be used as test set when splitting (as a fraction, default = `0.2`; not used with `__eval_csv`)
 - `__batch_size`: size of batches used in training and testing (default = `64`, reduce for a smaller memory footprint)
 - `__num_epochs`: number of training epochs (default = `10`)
 - `__eval_steps`: number of steps between testing loop (default = `200`)

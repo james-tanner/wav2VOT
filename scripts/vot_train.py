@@ -14,12 +14,56 @@ from model.utils import get_input_data
 from model.trainer import Wav2VOTTrainer
 from transformers import Wav2Vec2Config, TrainingArguments
 
+DEFAULT_TEST_SIZE = 0.2
+
+
+def get_train_eval(input_path, eval_csv = None, test_size = None):
+    data_fpath, data_csv = get_input_data(input_path)
+
+    if eval_csv is None:
+        test_size = DEFAULT_TEST_SIZE if test_size is None else test_size
+        dataset = pd.read_csv(data_fpath.joinpath(data_csv))
+
+        ## split into training and test datasets
+        train_df, eval_df = train_test_split(dataset, test_size = test_size, random_state = 42)
+
+        ## write train/test to csv
+        train_fpath = data_fpath.joinpath("train").with_suffix(".csv")
+        eval_fpath = data_fpath.joinpath("eval").with_suffix(".csv")
+        train_df.to_csv(train_fpath, index = False)
+        eval_df.to_csv(eval_fpath, index = False)
+        print(f"Split {data_fpath.joinpath(data_csv)} into {train_fpath} and {eval_fpath} (test_size = {test_size})")
+        return train_fpath, eval_fpath
+
+    if test_size is not None:
+        raise ValueError("--test_size has no effect with --eval_csv (the given train/eval sets are used as-is)")
+
+    train_fpath = data_fpath.joinpath(data_csv)
+    eval_fpath = Path(eval_csv)
+    for name, fpath in (("training", train_fpath), ("eval", eval_fpath)):
+        if not fpath.is_file():
+            raise ValueError(f"The {name} CSV {fpath} does not exist")
+        if not fpath.parent.joinpath("wavs").is_dir():
+            raise ValueError(f"No wavs/ folder next to the {name} CSV {fpath} (clips are read from there)")
+
+    ## eval tokens must not also be training tokens
+    train_ids = set(pd.read_csv(train_fpath, usecols = ["obs_id"], dtype = {"obs_id": str})["obs_id"])
+    eval_ids = set(pd.read_csv(eval_fpath, usecols = ["obs_id"], dtype = {"obs_id": str})["obs_id"])
+    overlap = train_ids & eval_ids
+    if overlap:
+        raise ValueError(f"{len(overlap)} tokens are in both the training and eval CSVs, e.g. {sorted(overlap)[:3]}")
+
+    print(f"Using the given training ({train_fpath}) and eval ({eval_fpath}) sets (no split)")
+    return train_fpath, eval_fpath
+
+
 if __name__ == "__main__":
     parser = ArgumentParser()
-    parser.add_argument("input_dir", type = Path, help = "Path to training data")
+    parser.add_argument("input_dir", type = Path, help = "Training data: a dataset folder (uses its data.csv) or a CSV. Split into train/eval unless --eval_csv is given, in which case it is used as the training set as-is")
     parser.add_argument("output_path", type = Path, help = "Path to write model checkpoints")
+    parser.add_argument("--eval_csv", type = Path, default = None, help = "Eval set CSV; if given, no split is made (default: None)")
     parser.add_argument("--base_model", type = Path, nargs = "?", default = None, help = "Path to base model (default: None)")
-    parser.add_argument("--test_size", "-t", type = float, nargs = "?", default = 0.2, help = "Percentage of data used for test (default: 0.2)")
+    parser.add_argument("--test_size", "-t", type = float, nargs = "?", default = None, help = f"Proportion of data used for eval when splitting (default: {DEFAULT_TEST_SIZE})")
     parser.add_argument("--num_jobs", "-j", type = int, nargs = "?", default = 16, help = "Number of data loading jobs (default: 64)")
     parser.add_argument("--batch_size", "-b", type = int, nargs = "?", default = 64, help = "Training/eval batch size (default: 64)")
     parser.add_argument("--num_epochs", "-n", type = int, nargs = "?", default = 10, help = "Number of epochs to use for training (default: 10)")
@@ -54,17 +98,11 @@ if __name__ == "__main__":
     else:
         training_report = "none"
 
-    data_fpath, data_csv = get_input_data(args.input_dir)
-    dataset = pd.read_csv(data_fpath.joinpath(data_csv))
-
-    ## split into training and test datasets
-    train_df, eval_df = train_test_split(dataset, test_size = args.test_size, random_state = 42)
-
-    ## write train/test to csv
-    train_fpath = data_fpath.joinpath("train").with_suffix(".csv")
-    eval_fpath = data_fpath.joinpath("eval").with_suffix(".csv")
-    train_df.to_csv(train_fpath, index = False)
-    eval_df.to_csv(eval_fpath, index = False)
+    ## train/eval sets: given, or split from the input data
+    try:
+        train_fpath, eval_fpath = get_train_eval(args.input_dir, args.eval_csv, args.test_size)
+    except ValueError as e:
+        parser.error(str(e))
 
     ## reload from csv
     train_dataset = Wav2VOTDataset(train_fpath, sampling_rate = 16000)
