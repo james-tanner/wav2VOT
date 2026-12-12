@@ -95,6 +95,23 @@ python -m scripts.vot_predict /path/to/output /path/to/model/ /path/to/preds --d
 
 will generate a `predictions.csv` file containing the {VOT, closure duration, lenition} predictions for each stop (without saving TextGrids or spectrogram plots).
 
+#### Decoding
+_wav2VOT_ labels every ~1 ms frame (window, closure, VOT, lenition); a _decoder_ turns these frame labels into the intervals reported in `predictions.csv`. The decoder is chosen with `__decoder`:
+- `viterbi` (default): every stop receives exactly one prediction, as window → VOT → window, window → closure → VOT → window, or window → lenition → window. Options:
+  - `__min_dur`: minimum segment durations in frames, e.g. `__min_dur closure=5,vot=2` (default: 1)
+  - `__bias`: per-class score offsets, e.g. `__bias none=0.5`; positive values favour a class (default: 0)
+  - `__blank`: how the CTC blank output is treated, `drop` (default) or `stay`
+- `smooth`: the most likely label for each frame, with segments shorter than `__min_frame_length` frames (default: 5) removed. Can produce several, or no, segments for a stop.
+- `smooth_legacy`: the decoder used in earlier versions of _wav2VOT_. To reproduce earlier predictions, use `__decoder smooth_legacy` with the same `__min_frame_length` as the original run.
+
+Viterbi decoding replaced the original smoothing after publication. See [Changes to decoding since publication](docs/decoding-changes.md) for the motivation and an evaluation of the differences.
+
+#### Other outputs
+- `__save_logits`: also write the model's raw framewise outputs to `logits.npz`, which can be decoded later with any decoder without re-running the model (`scripts/vot_decode.py`)
+- `__logits_only`: write only `logits.npz` (no decoding or predictions)
+
+Every run also writes `run_config.json`, recording the command, all settings (including defaults), the model and data paths, the code version and package versions, for reproducibility.
+
 ### Training/Finetuning
 This section explains how to train or finetune a _wav2VOT_ model with a set of annotated {VOT, closure duration, lenition}. As with prediction, _wav2VOT_ assumes that there exists a directory containing the speech audio files, as well as a CSV metadata. For finetuning, the annotations should exist in the metadata as start/end columns (and binary 0/1 lenition labels if provided, where `0` indicates _non-lenition_ (i.e. the presence of a burst):
 ```
