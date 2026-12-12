@@ -136,6 +136,12 @@ Once processed, the data can be used to finetune a new _wav2VOT_ model using `sc
 - `__eval_steps`: number of steps between testing loop (default = `200`)
 - `__save_steps`: number of stops between saving model checkpoints (default = `200`)
 - `__use_cpu`: whether to use CPU or GPU for model training (default = `False`)
+- `__loss`: the training loss (default = `ce_ctc`):
+  - `ce_ctc`: framewise cross-entropy plus a CTC loss, as used for the published models (5 output classes: the 4 labels and a CTC blank)
+  - `ce_crf`: framewise cross-entropy plus a CRF loss over the same label sequences the Viterbi decoder allows (4 output classes). This trains the model on the same decision the default decoder makes
+- `__crf_weight`: weight of the CRF loss relative to the cross-entropy (`ce_crf` only, default = `1.0`)
+
+The loss is recorded in the model's `config.json`. When finetuning a `__base_model`, its number of output classes must match the loss (a model trained with `ce_ctc` cannot be finetuned with `ce_crf`, and vice versa).
 
 Further training options can be found by using the `--help/-h` flag.
 
