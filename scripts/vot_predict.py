@@ -13,7 +13,8 @@ from multiprocessing import Pool
 from tqdm import tqdm
 
 from model.classifier import Wav2VOT
-from model.decoding import add_decoder_arguments, decoder_from_args
+from model.decoding import add_decoder_arguments, decoder_from_args, decoding_options_given, DEFAULT_DECODER
+from model.logits_io import save_logits
 from model.utils import get_input_data, make_textgrid, plot_spectrogram_with_intervals, get_output_lengths, convert_to_intervals, make_interval_dict, correct_window_offsets
 from model.data import Wav2VOTPredictionDataset
 
@@ -93,11 +94,21 @@ if __name__ == "__main__":
     parser.add_argument("--save_tgs", action = "store_true", help = "Write predicted TextGrids and audio files (default: False)")
     parser.add_argument("--save_plots", action = "store_true", help = "Write spectrogram plots with annotation overlays (default: False)")
     parser.add_argument("--clean", action = "store_true", help = "Clean model output directory (default: False)")
+    parser.add_argument("--save_logits", action = "store_true", help = "Also write the raw framewise logits to logits.npz (default: False)")
+    parser.add_argument("--logits_only", action = "store_true", help = "Only write logits.npz; skip decoding and predictions (default: False)")
     add_decoder_arguments(parser)
     args = parser.parse_args()
 
-    ## build the decoder first, so option errors appear before the model loads
-    decoder = decoder_from_args(args, parser)
+    ## check options and build the decoder first, so errors appear before the model loads
+    if args.logits_only:
+        unused = decoding_options_given(args)
+        unused += [flag for flag, given in (("--save_tgs", args.save_tgs), ("--save_plots", args.save_plots)) if given]
+        if unused:
+            parser.error(f"--logits_only writes no decoded predictions, so these options do nothing: {', '.join(unused)}")
+        decoder = None
+    else:
+        decoder = decoder_from_args(args, parser)
+        decoder_name = args.decoder or DEFAULT_DECODER
 
     if args.device == "cpu":
         import torch
@@ -153,9 +164,37 @@ if __name__ == "__main__":
 
             predictions.append(pred_dict)
 
-    ## decode framewise logits into frame labels (all tokens at once)
-    print(f"Decoding predictions (decoder = {args.decoder})")
     all_logits = [l for batch in predictions for l in batch.pop('logits')]
+
+    ## optionally save the raw logits
+    if args.save_logits or args.logits_only:
+        args.out_path.mkdir(parents = True, exist_ok = True)
+        logits_path = args.out_path.joinpath("logits.npz")
+        print(f"Writing logits to {str(logits_path)}")
+        save_logits(
+            logits_path,
+            ids = [name for batch in predictions for name in batch['names']],
+            logits = all_logits,
+            ## same as librosa.get_duration(y = audio, sr = 16000) in write_predictions
+            durations = [len(audio) / 16000 for batch in predictions for audio in batch['audios']],
+            left_windows = [w for batch in predictions for w in batch['left_windows']],
+            starts = [s for batch in predictions for s in batch['starts']],
+            meta = {
+                "model_path": str(args.model_path.resolve()),
+                "index": str(data_fpath.joinpath(data_csv).resolve()),
+                "num_labels": model.config.num_labels,
+                "conv_kernel": list(kernel_sizes),
+                "conv_stride": list(strides),
+                "sample_rate": 16000,
+                "device": args.device,
+            }
+        )
+        if args.logits_only:
+            print("Done!")
+            raise SystemExit(0)
+
+    ## decode framewise logits into frame labels
+    print(f"Decoding predictions (decoder = {decoder_name})")
     all_labels = decoder.decode_batch(all_logits)
     if getattr(decoder, "n_fallback", 0):
         print(f"Note: {decoder.n_fallback} tokens were too short for --min_dur and were decoded without it")

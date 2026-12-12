@@ -46,7 +46,7 @@ def build_decoder(name = DEFAULT_DECODER, min_frame_length = None, min_dur = Non
 
 def add_decoder_arguments(parser):
     group = parser.add_argument_group("decoding")
-    group.add_argument("--decoder", choices = DECODER_NAMES, default = DEFAULT_DECODER,
+    group.add_argument("--decoder", choices = DECODER_NAMES, default = None,
                        help = f"How framewise predictions become intervals (default: {DEFAULT_DECODER})")
     group.add_argument("--min_frame_length", type = int, default = None,
                        help = f"smooth/smooth_legacy only: minimum segment length in frames, ~ms (default: {DEFAULT_MIN_FRAME_LENGTH})")
@@ -59,9 +59,15 @@ def add_decoder_arguments(parser):
     return parser
 
 
+def decoding_options_given(args):
+    options = (("--decoder", args.decoder), ("--min_frame_length", args.min_frame_length),
+               ("--min_dur", args.min_dur), ("--bias", args.bias), ("--blank", args.blank))
+    return [flag for flag, value in options if value is not None]
+
+
 def decoder_from_args(args, parser = None):
     try:
-        return build_decoder(args.decoder, args.min_frame_length, args.min_dur, args.bias, args.blank)
+        return build_decoder(args.decoder or DEFAULT_DECODER, args.min_frame_length, args.min_dur, args.bias, args.blank)
     except ValueError as e:
         if parser is not None:
             parser.error(str(e))
