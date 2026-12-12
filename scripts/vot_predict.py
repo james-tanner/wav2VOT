@@ -15,6 +15,7 @@ from tqdm import tqdm
 from model.classifier import Wav2VOT
 from model.decoding import add_decoder_arguments, decoder_from_args, decoding_options_given, DEFAULT_DECODER
 from model.logits_io import save_logits
+from model.run_config import RunRecord
 from model.utils import get_input_data, make_textgrid, plot_spectrogram_with_intervals, get_output_lengths, convert_to_intervals, make_interval_dict, correct_window_offsets
 from model.data import Wav2VOTPredictionDataset
 
@@ -138,6 +139,21 @@ if __name__ == "__main__":
     dataset = Wav2VOTPredictionDataset(data_fpath.joinpath(data_csv))
     prediction_loader = DataLoader(dataset, batch_size = 1, shuffle = False, collate_fn = pad_inputs)
 
+    ## record the run's settings (rewritten with the outputs when it completes)
+    record = RunRecord(args.out_path, "vot_predict", args)
+    record.update(
+        mode = "logits_only" if args.logits_only else "predict",
+        decoder = decoder.settings() if decoder is not None else None,
+        inputs = {
+            "index": data_fpath.joinpath(data_csv),
+            "n_tokens": len(dataset),
+            "model_path": args.model_path,
+            "model_config": {"num_labels": model.config.num_labels,
+                             "conv_kernel": list(kernel_sizes), "conv_stride": list(strides)},
+        },
+    )
+    record.write()
+
     ## run inference on batches
     print(f"Running inference (device = {args.device})")
     predictions = []
@@ -166,7 +182,7 @@ if __name__ == "__main__":
 
     all_logits = [l for batch in predictions for l in batch.pop('logits')]
 
-    ## optionally save the raw logits
+    ## optionally save the raw logits (e.g. for decoding later with scripts/vot_decode.py)
     if args.save_logits or args.logits_only:
         args.out_path.mkdir(parents = True, exist_ok = True)
         logits_path = args.out_path.joinpath("logits.npz")
@@ -190,10 +206,11 @@ if __name__ == "__main__":
             }
         )
         if args.logits_only:
+            record.finish(outputs = {"logits": logits_path})
             print("Done!")
             raise SystemExit(0)
 
-    ## decode framewise logits into frame labels
+    ## decode framewise logits into frame labels (all tokens at once)
     print(f"Decoding predictions (decoder = {decoder_name})")
     all_labels = decoder.decode_batch(all_logits)
     if getattr(decoder, "n_fallback", 0):
@@ -242,4 +259,14 @@ if __name__ == "__main__":
                     plot_path
                 )
 
+    ## decoder settings again: includes how many tokens needed the min_dur fallback
+    record.finish(
+        decoder = decoder.settings(),
+        outputs = {
+            "predictions": predicted_df_path,
+            "logits": args.out_path.joinpath("logits.npz") if args.save_logits else None,
+            "textgrids": args.out_path.joinpath("preds") if args.save_tgs else None,
+            "plots": args.out_path.joinpath("plots") if args.save_plots else None,
+        },
+    )
     print("Done!")

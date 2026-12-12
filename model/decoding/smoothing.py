@@ -76,7 +76,12 @@ class SmoothingDecoder:
     '''
     def __init__(self, min_frame_length = 5, legacy = False):
         self.min_frame_length = min_frame_length
+        self.legacy = legacy
         self.smooth = smooth_legacy if legacy else smooth_labels
+
+    def settings(self):
+        return {"decoder": "smooth_legacy" if self.legacy else "smooth",
+                "min_frame_length": self.min_frame_length}
 
     def decode(self, logits):
         return self.smooth(np.argmax(logits, axis = -1), min_frame_length = self.min_frame_length)

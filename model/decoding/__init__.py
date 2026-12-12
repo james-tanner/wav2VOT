@@ -46,6 +46,8 @@ def build_decoder(name = DEFAULT_DECODER, min_frame_length = None, min_dur = Non
 
 def add_decoder_arguments(parser):
     group = parser.add_argument_group("decoding")
+    ## default None (resolved in decoder_from_args) so that scripts can tell
+    ## whether any decoding option was given explicitly
     group.add_argument("--decoder", choices = DECODER_NAMES, default = None,
                        help = f"How framewise predictions become intervals (default: {DEFAULT_DECODER})")
     group.add_argument("--min_frame_length", type = int, default = None,

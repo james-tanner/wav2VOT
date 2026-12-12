@@ -108,6 +108,16 @@ class ViterbiDecoder:
         scores = self.class_scores(logits)
         return float(scores[np.arange(len(labels)), labels].sum())
 
+    def settings(self):
+        return {
+            "decoder": "viterbi",
+            "min_dur": {"none": self.min_dur["none_pre"], "closure": self.min_dur["closure"],
+                        "vot": self.min_dur["vot"], "lenition": self.min_dur["lenition"]},
+            "bias": {key: float(self.bias[c]) for key, c in CLASS_KEYS.items()},
+            "blank": self.blank,
+            "n_fallback": int(self.n_fallback),
+        }
+
     def decode(self, logits):
         return self.decode_batch([logits])[0]
 
