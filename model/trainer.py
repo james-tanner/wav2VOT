@@ -8,9 +8,20 @@ from model.crf import GrammarCRFLoss
 ##         the loss used for the published models
 ## ce_crf: framewise cross-entropy + crf_weight * grammar CRF, 4 classes
 LOSS_TYPES = ["ce_ctc", "ce_crf"]
-DEFAULT_LOSS = "ce_ctc"
+DEFAULT_LOSS = "ce_crf"
 DEFAULT_CRF_WEIGHT = 1.0
 NUM_LABELS = {"ce_ctc": 5, "ce_crf": 4}
+
+
+def loss_for_config(config):
+    loss_type = getattr(config, "loss_type", None)
+    if loss_type in LOSS_TYPES:
+        return loss_type
+    for loss, num_labels in NUM_LABELS.items():
+        if config.num_labels == num_labels:
+            return loss
+    raise ValueError(f"Cannot tell which loss a model with {config.num_labels} output classes was trained with; "
+                     f"choose one with --loss")
 
 
 class Wav2VOTTrainer(Trainer):

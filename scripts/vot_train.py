@@ -11,7 +11,7 @@ from model.classifier import Wav2VOT
 from model.data import Wav2VOTDataset
 from model.eval import compute_eval_metrics
 from model.utils import get_input_data
-from model.trainer import Wav2VOTTrainer, LOSS_TYPES, DEFAULT_LOSS, DEFAULT_CRF_WEIGHT, NUM_LABELS
+from model.trainer import Wav2VOTTrainer, LOSS_TYPES, DEFAULT_LOSS, DEFAULT_CRF_WEIGHT, NUM_LABELS, loss_for_config
 from transformers import Wav2Vec2Config, TrainingArguments
 
 DEFAULT_TEST_SIZE = 0.2
@@ -57,6 +57,20 @@ def get_train_eval(input_path, eval_csv = None, test_size = None):
     return train_fpath, eval_fpath
 
 
+
+def resolve_loss(loss = None, base_model = None):
+    '''
+    The training loss: as given; otherwise the base model's own loss when
+    finetuning, or DEFAULT_LOSS for a new model
+    '''
+    if loss is not None:
+        return loss
+    if base_model is None:
+        return DEFAULT_LOSS
+    ## reads only the base model's config.json
+    return loss_for_config(Wav2Vec2Config.from_pretrained(base_model))
+
+
 if __name__ == "__main__":
     parser = ArgumentParser()
     parser.add_argument("input_dir", type = Path, help = "Training data: a dataset folder (uses its data.csv) or a CSV. Split into train/eval unless --eval_csv is given, in which case it is used as the training set as-is")
@@ -74,14 +88,19 @@ if __name__ == "__main__":
     parser.add_argument("--use_comet", action = "store_true", help = "Use comet.ml for tracking training metrics (default: False)")
     parser.add_argument("--use_cpu", action = "store_true", help = "Use CPU for training (default: False)")
     parser.add_argument("--clean", action = "store_true", help = "Clean model output directory (default: False)")
-    parser.add_argument("--loss", choices = LOSS_TYPES, default = DEFAULT_LOSS, help = f"Training loss: ce_ctc (framewise cross-entropy + CTC, as for the published models) or ce_crf (framewise cross-entropy + grammar CRF) (default: {DEFAULT_LOSS})")
+    parser.add_argument("--loss", choices = LOSS_TYPES, default = None, help = f"Training loss: ce_crf (framewise cross-entropy + grammar CRF) or ce_ctc (framewise cross-entropy + CTC, as for the published models) (default: {DEFAULT_LOSS} for a new model; the base model's own loss when finetuning)")
     parser.add_argument("--crf_weight", type = float, default = None, help = f"ce_crf only: weight of the CRF loss (default: {DEFAULT_CRF_WEIGHT})")
     args = parser.parse_args()
 
     ## check loss options before anything is cleaned or loaded
-    if args.crf_weight is not None and args.loss != "ce_crf":
-        parser.error(f"--crf_weight only applies to --loss ce_crf (got --loss {args.loss})")
+    try:
+        loss = resolve_loss(args.loss, args.base_model)
+    except (ValueError, OSError) as e:
+        parser.error(str(e))
+    if args.crf_weight is not None and loss != "ce_crf":
+        parser.error(f"--crf_weight only applies to the ce_crf loss (the loss here is {loss})")
     crf_weight = DEFAULT_CRF_WEIGHT if args.crf_weight is None else args.crf_weight
+    print(f"Training loss: {loss}")
 
     if args.clean:
         print(f"Cleaning model output directory ({args.output_path})")
@@ -121,13 +140,13 @@ if __name__ == "__main__":
         model = Wav2VOT.from_pretrained(args.base_model).to(device)
 
         ## the base model's output classes must match the loss
-        if model.config.num_labels != NUM_LABELS[args.loss]:
-            parser.error(f"The base model has {model.config.num_labels} output classes, but --loss {args.loss} "
-                         f"needs {NUM_LABELS[args.loss]}")
-        model.config.loss_type = args.loss
-        model.config.crf_weight = crf_weight if args.loss == "ce_crf" else None
+        if model.config.num_labels != NUM_LABELS[loss]:
+            parser.error(f"The base model has {model.config.num_labels} output classes, but the {loss} loss "
+                         f"needs {NUM_LABELS[loss]}")
+        model.config.loss_type = loss
+        model.config.crf_weight = crf_weight if loss == "ce_crf" else None
     else:
-        print(f"No model supplied -- initialising new model (loss = {args.loss})")
+        print(f"No model supplied -- initialising new model (loss = {loss})")
         ## set up config for wav2vec
         ## especially convolution/FE size
         conf = Wav2Vec2Config(
@@ -135,13 +154,13 @@ if __name__ == "__main__":
             conv_stride = (2, 2, 2, 2),
             conv_kernel = (5, 5, 5, 5),
             ## 4 labels (+ CTC blank token for ce_ctc)
-            num_labels = NUM_LABELS[args.loss],
+            num_labels = NUM_LABELS[loss],
             mask_time_prob = 0.0,
             mask_feature_prob = 0.0,
             pad_token_id = -100,
             ## recorded in the saved config.json
-            loss_type = args.loss,
-            crf_weight = crf_weight if args.loss == "ce_crf" else None
+            loss_type = loss,
+            crf_weight = crf_weight if loss == "ce_crf" else None
         )
 
         ## initialise model with config
@@ -185,7 +204,7 @@ if __name__ == "__main__":
         data_collator = data_collator,
         args = training_args,
         compute_metrics = compute_eval_metrics,
-        loss_type = args.loss,
+        loss_type = loss,
         crf_weight = crf_weight,
         train_dataset = train_dataset,
         eval_dataset = eval_dataset

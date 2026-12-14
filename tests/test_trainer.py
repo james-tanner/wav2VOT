@@ -17,7 +17,8 @@ from transformers import TrainingArguments, Wav2Vec2Config
 from model.classifier import Wav2VOT
 from model.collator import Wav2VOTDataCollator
 from model.crf import GrammarCRFLoss
-from model.trainer import Wav2VOTTrainer, NUM_LABELS
+from model.trainer import Wav2VOTTrainer, NUM_LABELS, DEFAULT_LOSS, loss_for_config
+from scripts.vot_train import resolve_loss
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 W, C, V, L = 0, 1, 2, 3
@@ -126,6 +127,46 @@ def test_unknown_loss_rejected():
         return
     raise AssertionError("unknown loss accepted")
 
+#######################
+## CHOOSING THE LOSS ##
+#######################
+
+def test_default_loss_is_crf():
+    assert DEFAULT_LOSS == "ce_crf"
+    assert resolve_loss() == "ce_crf"
+
+
+def test_loss_for_config():
+    ## a recorded loss_type wins; otherwise the number of output classes decides
+    assert loss_for_config(Wav2Vec2Config(num_labels = 5, loss_type = "ce_ctc")) == "ce_ctc"
+    assert loss_for_config(Wav2Vec2Config(num_labels = 4, loss_type = "ce_crf")) == "ce_crf"
+    assert loss_for_config(Wav2Vec2Config(num_labels = 5)) == "ce_ctc"     ## published models
+    assert loss_for_config(Wav2Vec2Config(num_labels = 4)) == "ce_crf"
+    try:
+        loss_for_config(Wav2Vec2Config(num_labels = 3))
+    except ValueError as e:
+        assert "--loss" in str(e)
+    else:
+        raise AssertionError("3-class model accepted")
+
+
+def test_finetuning_uses_base_model_loss():
+    folder = Path(tempfile.mkdtemp())
+    try:
+        ## a published-style model: 5 classes, no recorded loss_type
+        tiny_model(NUM_LABELS["ce_ctc"]).save_pretrained(folder / "published")
+        crf_model = tiny_model(NUM_LABELS["ce_crf"])
+        crf_model.config.loss_type = "ce_crf"
+        crf_model.save_pretrained(folder / "crf")
+
+        assert resolve_loss(None, folder / "published") == "ce_ctc"
+        assert resolve_loss(None, folder / "crf") == "ce_crf"
+        ## an explicit --loss wins
+        assert resolve_loss("ce_crf", folder / "published") == "ce_crf"
+    finally:
+        shutil.rmtree(folder)
+
+
 #########
 ## CLI ##
 #########
@@ -146,9 +187,21 @@ def make_dataset():
 def test_cli_crf_weight_needs_ce_crf():
     folder = make_dataset()
     try:
-        result = run_vot_train(folder, folder / "checkpoints", "--crf_weight", "0.5")
+        result = run_vot_train(folder, folder / "checkpoints", "--loss", "ce_ctc", "--crf_weight", "0.5")
         assert result.returncode == 2, result.stderr[-2000:]
-        assert "--crf_weight only applies to --loss ce_crf" in result.stderr
+        assert "--crf_weight only applies to the ce_crf loss" in result.stderr
+    finally:
+        shutil.rmtree(folder)
+
+
+def test_cli_crf_weight_rejected_when_finetuning_ctc_model():
+    ## finetuning a published (ce_ctc) model without --loss keeps ce_ctc, so --crf_weight is an error
+    folder = make_dataset()
+    try:
+        tiny_model(NUM_LABELS["ce_ctc"]).save_pretrained(folder / "base")
+        result = run_vot_train(folder, folder / "checkpoints", "--base_model", folder / "base", "--crf_weight", "0.5")
+        assert result.returncode == 2, result.stderr[-2000:]
+        assert "the loss here is ce_ctc" in result.stderr
     finally:
         shutil.rmtree(folder)
 
