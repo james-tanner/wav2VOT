@@ -63,7 +63,10 @@ Options (see `python -m scripts.vot_predict -h`):
 ## Evaluation
 
 **Setup.** 37,954 held-out stop tokens from the Corpus of Spontaneous Japanese
-(CSJ). Boundary errors are predicted minus
+(CSJ), decoded from the outputs of the published model. The evaluation clips were
+prepared with 0.1–0.6 s windows on either side of each stop, wider than the
+0.1–0.4 s windows the published model was trained with (see the note under
+"Similarities between decoders"). Boundary errors are predicted minus
 annotated time, in ms (negative = predicted too early). A boundary is scored
 when the token has a predicted stop of the same kind as the annotation (both
 non-lenited, or both lenited).
@@ -100,11 +103,17 @@ Viterbi decoding scores ~800 more tokens with equal or slightly better accuracy.
 - Slight bias in closure duration:
   closures start ~7.6 ms early, voicing onsets are ~2.3 ms late, and lenited
   stretches are ~10 ms too wide. Since the decoder doesn't change this, it comes
-  from the model's predictions (or from differences between the model and the
-  annotation conventions at gradual acoustic transitions), not from decoding.
+  from the model's predictions, not from decoding.
   As a result, predicted closure durations are too long (by 7.6 ms on average
-  with `smooth_legacy`). The `--bias`
-  option can be used to explore this, but the defaults were evaluated here.
+  with `smooth_legacy`).
+
+  **Note (added later):** retraining the same recipe on data prepared with the
+  same 0.1–0.6 s windows as these evaluation clips removes most of this bias
+  (closure onset bias +0.2 ms, mean absolute error 3.9 ms; see
+  [Changes to training since publication](training-changes.md)). The bias
+  above therefore most likely reflects the difference between the windows the
+  published model was trained with (0.1–0.4 s) and those of the evaluation
+  clips, and possibly a benefit of the wider context.
 - **Lenition classification** is essentially unchanged (recall 0.78): missed
   lenitions come from the model, not the decoder.
 
