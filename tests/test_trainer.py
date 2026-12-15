@@ -180,8 +180,27 @@ def make_dataset():
     folder = Path(tempfile.mkdtemp())
     folder.joinpath("wavs").mkdir()
     pd.DataFrame({"obs_id": [f"A01F{i:04d}" for i in range(10)], "closure_start": 0.03,
-                  "vot_start": 0.07, "vot_end": 0.09, "lenition": 0}).to_csv(folder / "data.csv", index = False)
+                  "vot_start": 0.07, "vot_end": 0.09,
+                  "lenition": [i % 2 for i in range(10)]}).to_csv(folder / "data.csv", index = False)
     return folder
+
+
+def test_cli_ignore_lenition_check_continues():
+    ## with only plain tokens, --ignore_lenition_check gets past the check: the run then
+    ## reaches the base-model check (exit 2) instead of stopping at the lenition check (exit 1)
+    folder = make_dataset()
+    try:
+        data = pd.read_csv(folder / "data.csv")
+        data["lenition"] = 0
+        data.to_csv(folder / "data.csv", index = False)
+        tiny_model(NUM_LABELS["ce_ctc"]).save_pretrained(folder / "base")
+        result = run_vot_train(folder, folder / "checkpoints", "--loss", "ce_crf", "--base_model", folder / "base",
+                               "--ignore_lenition_check")
+        assert result.returncode == 2, result.stdout[-2000:] + result.stderr[-2000:]
+        assert "all labelled tokens are plain" in result.stdout
+        assert "needs 4" in result.stderr
+    finally:
+        shutil.rmtree(folder)
 
 
 def test_cli_crf_weight_needs_ce_crf():

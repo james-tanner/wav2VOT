@@ -140,6 +140,9 @@ Once processed, the data can be used to finetune a new _wav2VOT_ model using `sc
   - `ce_crf`: framewise cross-entropy plus a CRF loss over the same label sequences the Viterbi decoder allows (4 output classes). This trains the model on the same decision the default decoder makes
   - `ce_ctc`: framewise cross-entropy plus a CTC loss, as used for the published models (5 output classes: the 4 labels and a CTC blank). Use `__loss ce_ctc` to reproduce the published training recipe
 - `__crf_weight`: weight of the CRF loss relative to the cross-entropy (`ce_crf` only, default = `1.0`)
+- `__ignore_lenition_check`: continue without asking when the training data has no usable lenition labels (default = `False`; see below)
+
+Before training, the number of lenited and non-lenited tokens in the training and evaluation sets is printed. A token counts as lenited only if its `lenition` value is `1`; any other value, a blank, or a missing `lenition` column means it is trained as a non-lenited stop. If the training set has no `lenition` column (similarly named columns such as `lenit` are pointed out), values other than 0/1, or only one kind of token, a warning is printed and you are asked whether to continue; in a batch job, training stops instead unless `__ignore_lenition_check` is given.
 
 The loss is recorded in the model's `config.json`. When finetuning a `__base_model` without `__loss`, its own loss is used (the published models are recognised as `ce_ctc`). A model can only be finetuned with the loss matching its number of output classes.
 
