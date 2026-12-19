@@ -1,4 +1,5 @@
 import os
+import sys
 import pandas as pd
 
 from argparse import ArgumentParser
@@ -58,11 +59,73 @@ def get_train_eval(input_path, eval_csv = None, test_size = None):
 
 
 
+def lenition_summary(csv_path):
+    data = pd.read_csv(csv_path)
+    summary = {"path": csv_path, "n": len(data), "has_column": "lenition" in data.columns,
+               "near_misses": [c for c in data.columns if "len" in c.lower() and c != "lenition"]}
+    if summary["has_column"]:
+        values = data["lenition"]
+        summary["lenited"] = int((values == 1).sum())
+        summary["plain"] = int((values == 0).sum())
+        summary["missing"] = int(values.isna().sum())
+        other = values[values.notna() & (values != 0) & (values != 1)]
+        summary["other"] = len(other)
+        summary["other_examples"] = list(pd.unique(other))[:5]
+    return summary
+
+
+def lenition_problems(summary):
+    if not summary["has_column"]:
+        hint = f" (similar columns: {', '.join(summary['near_misses'])}; rename to 'lenition'?)" if summary["near_misses"] else ""
+        return [f"no 'lenition' column, so every token is treated as a plain stop{hint}"]
+    problems = []
+    if summary["other"] or summary["missing"]:
+        problems.append(f"{summary['other'] + summary['missing']} tokens have lenition values other than 0/1 "
+                        f"(e.g. {summary['other_examples'] or ['blank']}), which are treated as plain stops")
+    if summary["lenited"] == 0 or summary["plain"] == 0:
+        only = "plain" if summary["lenited"] == 0 else "lenited"
+        problems.append(f"all labelled tokens are {only}")
+    return problems
+
+
+def describe_lenition(name, summary):
+    if not summary["has_column"]:
+        return f"  {name}: {summary['n']} tokens, no lenition column"
+    extra = "".join(f", {summary[k]} {k}" for k in ("missing", "other") if summary[k])
+    return f"  {name}: {summary['lenited']} lenited, {summary['plain']} plain{extra} ({summary['n']} tokens)"
+
+
+def check_lenition(train_fpath, eval_fpath, ignore = False, interactive = None):
+    train, eval_ = lenition_summary(train_fpath), lenition_summary(eval_fpath)
+    print("Lenition labels:")
+    print(describe_lenition("train", train))
+    print(describe_lenition("eval", eval_))
+
+    for problem in lenition_problems(eval_):
+        print(f"WARNING (eval set): {problem}")
+
+    train_problems = lenition_problems(train)
+    if not train_problems:
+        return True
+    for problem in train_problems:
+        print(f"WARNING (training set): {problem}")
+    if ignore:
+        print("Continuing (--ignore_lenition_check)")
+        return True
+
+    interactive = sys.stdin.isatty() if interactive is None else interactive
+    if not interactive:
+        print("Stopping: fix the lenition labels, or rerun with --ignore_lenition_check if this is intended "
+              "(e.g. data without lenition annotation)")
+        return False
+    try:
+        answer = input("Continue anyway? [y/N] ")
+    except EOFError:
+        answer = ""
+    return answer.strip().lower() in ("y", "yes")
+
+
 def resolve_loss(loss = None, base_model = None):
-    '''
-    The training loss: as given; otherwise the base model's own loss when
-    finetuning, or DEFAULT_LOSS for a new model
-    '''
     if loss is not None:
         return loss
     if base_model is None:
@@ -90,6 +153,7 @@ if __name__ == "__main__":
     parser.add_argument("--clean", action = "store_true", help = "Clean model output directory (default: False)")
     parser.add_argument("--loss", choices = LOSS_TYPES, default = None, help = f"Training loss: ce_crf (framewise cross-entropy + grammar CRF) or ce_ctc (framewise cross-entropy + CTC, as for the published models) (default: {DEFAULT_LOSS} for a new model; the base model's own loss when finetuning)")
     parser.add_argument("--crf_weight", type = float, default = None, help = f"ce_crf only: weight of the CRF loss (default: {DEFAULT_CRF_WEIGHT})")
+    parser.add_argument("--ignore_lenition_check", action = "store_true", help = "Continue without asking when the training data has no usable lenition labels (default: False)")
     args = parser.parse_args()
 
     ## check loss options before anything is cleaned or loaded
@@ -101,6 +165,17 @@ if __name__ == "__main__":
         parser.error(f"--crf_weight only applies to the ce_crf loss (the loss here is {loss})")
     crf_weight = DEFAULT_CRF_WEIGHT if args.crf_weight is None else args.crf_weight
     print(f"Training loss: {loss}")
+
+    ## train/eval sets: given, or split from the input data
+    ## (checked before anything is cleaned, so stopping here deletes nothing)
+    try:
+        train_fpath, eval_fpath = get_train_eval(args.input_dir, args.eval_csv, args.test_size)
+    except ValueError as e:
+        parser.error(str(e))
+
+    ## lenition labels: counts, and a check that they will train as intended
+    if not check_lenition(train_fpath, eval_fpath, ignore = args.ignore_lenition_check):
+        sys.exit(1)
 
     if args.clean:
         print(f"Cleaning model output directory ({args.output_path})")
@@ -123,12 +198,6 @@ if __name__ == "__main__":
         training_report = "comet_ml"
     else:
         training_report = "none"
-
-    ## train/eval sets: given, or split from the input data
-    try:
-        train_fpath, eval_fpath = get_train_eval(args.input_dir, args.eval_csv, args.test_size)
-    except ValueError as e:
-        parser.error(str(e))
 
     ## reload from csv
     train_dataset = Wav2VOTDataset(train_fpath, sampling_rate = 16000)

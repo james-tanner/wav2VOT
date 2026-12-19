@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-from scripts.vot_train import get_train_eval
+from scripts.vot_train import get_train_eval, lenition_summary, lenition_problems, check_lenition
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -188,6 +188,101 @@ def test_cli_reports_errors_before_training():
         assert result.returncode == 2, result.stderr[-2000:]
         assert "--test_size has no effect" in result.stderr
         assert not (folder / "checkpoints").exists()
+    finally:
+        shutil.rmtree(folder)
+
+
+####################
+## LENITION CHECK ##
+####################
+
+def write_csv(folder, name, **columns):
+    n = len(next(iter(columns.values())))
+    pd.DataFrame({"obs_id": [f"A01F{i:04d}_x" for i in range(n)], **columns}).to_csv(folder / name, index = False)
+    return folder / name
+
+
+def test_lenition_counts():
+    folder = Path(tempfile.mkdtemp())
+    try:
+        path = write_csv(folder, "train.csv", lenition = [1, 1, 0, 0, 0, None, 2])
+        summary = lenition_summary(path)
+        assert (summary["lenited"], summary["plain"], summary["missing"], summary["other"]) == (2, 3, 1, 1)
+        assert summary["other_examples"] == [2]
+        ## one text value makes pandas read the whole column as text, so "1" no longer
+        ## equals 1 and training (model/data.py) treats every token as plain: the counts must say so
+        summary = lenition_summary(write_csv(folder, "text.csv", lenition = [1, 0, 0, "yes"]))
+        assert (summary["lenited"], summary["plain"], summary["other"]) == (0, 0, 4)
+        ## booleans written by pandas count like 1/0, as in model/data.py
+        summary = lenition_summary(write_csv(folder, "bool.csv", lenition = [True, False, False]))
+        assert (summary["lenited"], summary["plain"], summary["other"]) == (1, 2, 0)
+    finally:
+        shutil.rmtree(folder)
+
+
+def test_lenition_problems():
+    folder = Path(tempfile.mkdtemp())
+    try:
+        assert lenition_problems(lenition_summary(write_csv(folder, "ok.csv", lenition = [1, 0, 0]))) == []
+
+        misnamed = lenition_problems(lenition_summary(write_csv(folder, "misnamed.csv", lenit = [1, 0, 0])))
+        assert len(misnamed) == 1 and "no 'lenition' column" in misnamed[0] and "lenit" in misnamed[0]
+
+        plain_only = lenition_problems(lenition_summary(write_csv(folder, "plain.csv", lenition = [0, 0, 0])))
+        assert plain_only == ["all labelled tokens are plain"]
+        lenited_only = lenition_problems(lenition_summary(write_csv(folder, "lenited.csv", lenition = [1, 1])))
+        assert lenited_only == ["all labelled tokens are lenited"]
+
+        other = lenition_problems(lenition_summary(write_csv(folder, "other.csv", lenition = [1, 0, 0, 2])))
+        assert len(other) == 1 and "other than 0/1" in other[0]
+
+        ## a text value turns the whole column into text: nothing counts as lenited
+        text = lenition_problems(lenition_summary(write_csv(folder, "text.csv", lenition = [1, 0, "L"])))
+        assert len(text) == 2 and "other than 0/1" in text[0] and text[1] == "all labelled tokens are plain"
+    finally:
+        shutil.rmtree(folder)
+
+
+def test_check_lenition_decisions():
+    folder = Path(tempfile.mkdtemp())
+    try:
+        good = write_csv(folder, "good.csv", lenition = [1, 0, 0, 1])
+        bad = write_csv(folder, "bad.csv", lenit = [1, 0, 0, 1])
+        ## no problems: continue without asking (input would raise if called)
+        assert check_lenition(good, good, interactive = True)
+        ## eval-set problems only warn
+        assert check_lenition(good, bad, interactive = False)
+        ## training-set problems: stop when nobody can answer, unless ignored
+        assert not check_lenition(bad, good, interactive = False)
+        assert check_lenition(bad, good, ignore = True, interactive = False)
+        ## at a terminal, the answer decides
+        import builtins
+        original = builtins.input
+        try:
+            for answer, expected in (("y", True), ("yes", True), ("n", False), ("", False)):
+                builtins.input = lambda prompt, a = answer: a
+                assert check_lenition(bad, good, interactive = True) == expected, answer
+        finally:
+            builtins.input = original
+    finally:
+        shutil.rmtree(folder)
+
+
+def test_cli_stops_on_lenition_problem_before_cleaning():
+    ## a batch run (no terminal) stops at the check, and --clean has not deleted anything yet
+    folder = make_dataset()
+    try:
+        data = pd.read_csv(folder / "data.csv").rename(columns = {"lenition": "lenit"})
+        data.to_csv(folder / "data.csv", index = False)
+        (folder / "checkpoints").mkdir()
+        (folder / "checkpoints" / "keep.txt").write_text("previous run")
+        result = subprocess.run(
+            [sys.executable, "-m", "scripts.vot_train", str(folder), str(folder / "checkpoints"), "--clean", "--use_cpu"],
+            cwd = REPO_ROOT, capture_output = True, text = True, timeout = 300, stdin = subprocess.DEVNULL)
+        assert result.returncode == 1, result.stdout[-2000:] + result.stderr[-2000:]
+        assert "no 'lenition' column" in result.stdout and "lenit" in result.stdout
+        assert "--ignore_lenition_check" in result.stdout
+        assert (folder / "checkpoints" / "keep.txt").exists()
     finally:
         shutil.rmtree(folder)
 
