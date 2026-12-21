@@ -87,6 +87,9 @@ class Wav2VOTTrainer(Trainer):
         })
 
         if return_outputs:
+            ## the frame labels the loss used, for the decoded-boundary eval metrics
+            if labels is not None:
+                outputs["frame_labels"] = labels
             return loss, outputs
         else:
             return loss
@@ -120,6 +123,8 @@ class Wav2VOTTrainer(Trainer):
         })
 
         if return_outputs:
+            ## the frame labels the loss used, for the decoded-boundary eval metrics
+            outputs["frame_labels"] = labels
             return loss, outputs
         else:
             return loss

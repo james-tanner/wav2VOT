@@ -10,7 +10,7 @@ from sklearn.model_selection import train_test_split
 from model.collator import Wav2VOTDataCollator
 from model.classifier import Wav2VOT
 from model.data import Wav2VOTDataset
-from model.eval import compute_eval_metrics
+from model.eval import make_compute_metrics, BEST_METRICS, DEFAULT_BEST_METRIC, DEFAULT_SEQUENCE_WEIGHT, BOUNDARY_ERROR_CAP
 from model.utils import get_input_data
 from model.trainer import Wav2VOTTrainer, LOSS_TYPES, DEFAULT_LOSS, DEFAULT_CRF_WEIGHT, NUM_LABELS, loss_for_config
 from transformers import Wav2Vec2Config, TrainingArguments
@@ -154,6 +154,8 @@ if __name__ == "__main__":
     parser.add_argument("--loss", choices = LOSS_TYPES, default = None, help = f"Training loss: ce_crf (framewise cross-entropy + grammar CRF) or ce_ctc (framewise cross-entropy + CTC, as for the published models) (default: {DEFAULT_LOSS} for a new model; the base model's own loss when finetuning)")
     parser.add_argument("--crf_weight", type = float, default = None, help = f"ce_crf only: weight of the CRF loss (default: {DEFAULT_CRF_WEIGHT})")
     parser.add_argument("--ignore_lenition_check", action = "store_true", help = "Continue without asking when the training data has no usable lenition labels (default: False)")
+    parser.add_argument("--best_metric", choices = list(BEST_METRICS), default = DEFAULT_BEST_METRIC, help = f"Eval metric for choosing the best checkpoint: selection_score (boundary_mae + sequence_weight * sequence_error), boundary_mae (decoded boundary error, ~ms), sequence_error (%% of tokens with the wrong decoded sequence) or framewise_f1 (as for the published models) (default: {DEFAULT_BEST_METRIC})")
+    parser.add_argument("--sequence_weight", type = float, default = DEFAULT_SEQUENCE_WEIGHT, help = f"Weight of sequence_error (in %%) in selection_score: ms of boundary error per percentage point (default: {DEFAULT_SEQUENCE_WEIGHT})")
     args = parser.parse_args()
 
     ## check loss options before anything is cleaned or loaded
@@ -165,6 +167,7 @@ if __name__ == "__main__":
         parser.error(f"--crf_weight only applies to the ce_crf loss (the loss here is {loss})")
     crf_weight = DEFAULT_CRF_WEIGHT if args.crf_weight is None else args.crf_weight
     print(f"Training loss: {loss}")
+    print(f"Best checkpoint chosen by: eval_{args.best_metric} ({'higher' if BEST_METRICS[args.best_metric] else 'lower'} is better)")
 
     ## train/eval sets: given, or split from the input data
     ## (checked before anything is cleaned, so stopping here deletes nothing)
@@ -261,7 +264,8 @@ if __name__ == "__main__":
         learning_rate = 1e-5,
         warmup_ratio = 0.1,
         save_strategy = "best",
-        metric_for_best_model = "eval_framewise_f1",
+        metric_for_best_model = f"eval_{args.best_metric}",
+        greater_is_better = BEST_METRICS[args.best_metric],
         length_column_name = None,
         save_total_limit = 1,
         use_cpu = args.use_cpu,
@@ -272,7 +276,7 @@ if __name__ == "__main__":
         model = model,
         data_collator = data_collator,
         args = training_args,
-        compute_metrics = compute_eval_metrics,
+        compute_metrics = make_compute_metrics(sequence_weight = args.sequence_weight, cap = BOUNDARY_ERROR_CAP),
         loss_type = loss,
         crf_weight = crf_weight,
         train_dataset = train_dataset,

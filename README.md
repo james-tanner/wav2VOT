@@ -141,6 +141,16 @@ Once processed, the data can be used to finetune a new _wav2VOT_ model using `sc
   - `ce_ctc`: framewise cross-entropy plus a CTC loss, as used for the published models (5 output classes: the 4 labels and a CTC blank). Use `__loss ce_ctc` to reproduce the published training recipe
 - `__crf_weight`: weight of the CRF loss relative to the cross-entropy (`ce_crf` only, default = `1.0`)
 - `__ignore_lenition_check`: continue without asking when the training data has no usable lenition labels (default = `False`; see below)
+- `__best_metric`: the evaluation metric used to choose the checkpoint that is kept (default = `selection_score`). At each evaluation, the eval clips are decoded with the Viterbi decoder (as in prediction) and compared with their annotation:
+  - `boundary_mae`: mean absolute boundary error, in frames (~ms), over the boundaries (closure onset, burst, voicing onset, lenition onset and offset) that both the prediction and the annotation have; averaged within each boundary type, then across types; each error capped at 20 frames
+  - `sequence_error`: percentage of tokens whose decoded sequence (e.g. window → closure → VOT → window) differs from the annotation
+  - `selection_score`: `boundary_mae` + `__sequence_weight` × `sequence_error`, so that boundary accuracy counts most but misclassified tokens still count
+  - `framewise_f1`: the share of correctly labelled frames, as used for the published models
+
+  `boundary_mae` alone ignores tokens whose sequence is incorrectly predicted; `sequence_error` alone ignores how boundary accuracy in favour of sequences. All four metrics are logged at every evaluation.
+- `__sequence_weight`: weight of `sequence_error` in `selection_score`, in ms of boundary error per percentage point of sequence errors (default = `0.1`)
+
+To reproduce the published training recipe, use `__loss ce_ctc __best_metric framewise_f1`.
 
 Before training, the number of lenited and non-lenited tokens in the training and evaluation sets is printed. A token counts as lenited only if its `lenition` value is `1`; any other value, a blank, or a missing `lenition` column means it is trained as a non-lenited stop. If the training set has no `lenition` column (similarly named columns such as `lenit` are pointed out), values other than 0/1, or only one kind of token, a warning is printed and you are asked whether to continue; in a batch job, training stops instead unless `__ignore_lenition_check` is given.
 
